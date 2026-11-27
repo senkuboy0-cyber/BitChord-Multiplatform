@@ -68,7 +68,7 @@ final class MusicService {
     func trending(region: String = "US") async -> [Song] {
         await withCheckedContinuation { [self] cont in
             api.trending(region: region) { songs, _ in
-                cont.resume(returning: songs)
+                cont.resume(returning: songs ?? [])
             }
         }
     }
@@ -77,7 +77,7 @@ final class MusicService {
     func moodAndGenres() async -> [MoodGenreSection] {
         await withCheckedContinuation { [self] cont in
             api.moodAndGenres { sections, _ in
-                cont.resume(returning: sections)
+                cont.resume(returning: sections ?? [])
             }
         }
     }

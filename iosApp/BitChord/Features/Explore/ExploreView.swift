@@ -95,7 +95,7 @@ struct MoodGenreCard: View {
     let action: () -> Void
 
     private var stripe: Color {
-        let base = item.stripeColor.map { Color(hex: UInt32(truncatingIfNeeded: $0 & 0xFFFFFF)) }
+        let base = item.stripeColor.map { Color(hex: UInt32(truncatingIfNeeded: Int64($0.intValue) & 0xFFFFFF)) }
             ?? MoodFallback.color(for: item.title)
         // A touch of black keeps YouTube's pastel from glowing on black.
         return base.opacity(0.92)

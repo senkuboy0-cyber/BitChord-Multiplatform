@@ -283,3 +283,7 @@ struct GoogleG: View {
         ),
     ]
 }
+
+extension Song: Identifiable {
+    public var id: String { videoId }
+}

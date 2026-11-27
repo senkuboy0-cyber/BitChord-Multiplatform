@@ -147,7 +147,7 @@ final class GoogleSignIn: NSObject, ObservableObject {
     }
 }
 
-extension GoogleSignIn: ASWebPresentationContextProviding {
+extension GoogleSignIn: ASWebAuthenticationPresentationContextProviding {
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         // The key window the sheet hangs from.
         UIApplication.shared.connectedScenes

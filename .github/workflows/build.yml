@@ -43,23 +43,21 @@ jobs:
       - name: Build prod release APK (R8) and sign with the debug key
         run: |
           chmod +x gradlew
-          # The release build leaves an unsigned APK when no keystore is
-          # configured; sign it with the debug keystore so the file the
-          # Release carries installs on a phone straight away.
           ./gradlew :app:assembleProdRelease --no-daemon --stacktrace
           APK=$(ls app/build/outputs/apk/prod/release/*.apk | head -1)
-          if [[ "$APK" != *"-signed.apk" ]]; then
-            KS="$HOME/.android/debug.keystore"
-            if [ ! -f "$KS" ]; then
-              keytool -genkeypair -keystore "$KS" -storepass android \
-                -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" \
-                -keyalg RSA -keysize 2048 -validity 10000
-            fi
-            OUT="${APK%.apk}-signed.apk"
-            "$ANDROID_HOME/build-tools"/*/apksigner sign --ks "$KS" \
-              --ks-pass pass:android --key-pass pass:android --out "$OUT" "$APK"
-            mv "$OUT" "$APK"
+          KS="$HOME/.android/debug.keystore"
+          if [ ! -f "$KS" ]; then
+            keytool -genkeypair -keystore "$KS" -storepass android \
+              -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA -keysize 2048 -validity 10000
           fi
+          # apksigner's wrapper script misparses on this runner image; call the
+          # jar it wraps directly instead.
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          java -jar "$BT/lib/apksigner.jar" sign \
+            --ks "$KS" --ks-pass pass:android --key-pass pass:android \
+            --out "${APK%.apk}-signed.apk" "$APK"
+          mv "${APK%.apk}-signed.apk" "$APK"
 
       - name: Build prod debug APK
         run: |

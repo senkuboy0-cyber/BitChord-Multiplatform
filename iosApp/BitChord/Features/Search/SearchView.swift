@@ -224,7 +224,7 @@ struct SearchView: View {
                         .padding(.bottom, 6)
                 }
                 VStack(spacing: 0) {
-                    ForEach(Array(section.rows.enumerated()), id: \.element.id) { index, row in
+                    ForEach(Array(section.rows.enumerated()), id: \.offset) { index, row in
                         rowView(row)
                         if index < section.rows.count - 1 {
                             Divider()
@@ -253,6 +253,11 @@ struct SearchView: View {
     private struct SearchSection {
         let title: String?
         let rows: [SearchResult]
+
+        init(_ title: String?, _ rows: [SearchResult]) {
+            self.title = title
+            self.rows = rows
+        }
     }
 
     /// searchSections: the mixed page only read at a glance, so it is
@@ -379,11 +384,14 @@ struct TopResultCard: View {
     }
 }
 
-extension SearchResult: Identifiable {
-    public var id: String {
-        if let top = self as? SearchResultTopTrack { return "top_\(top.song.videoId)" }
-        if let track = self as? SearchResultTrack { return "track_\(track.song.videoId)" }
-        if let browse = self as? SearchResultBrowse { return "browse_\(browse.item.browseId)" }
-        return String(describing: self)
+/// A boxed search row that can drive ForEach identity: the sealed Kotlin
+/// interface imports as a protocol, so it cannot be Identifiable directly.
+struct AnySearchRow: Identifiable {
+    let row: SearchResult
+    var id: String {
+        if let top = row as? SearchResultTopTrack { return "top_\(top.song.videoId)" }
+        if let track = row as? SearchResultTrack { return "track_\(track.song.videoId)" }
+        if let browse = row as? SearchResultBrowse { return "browse_\(browse.item.browseId)" }
+        return String(describing: row)
     }
 }
