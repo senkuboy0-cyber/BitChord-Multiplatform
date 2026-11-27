@@ -40,41 +40,41 @@ final class MusicService {
     }
 
     func search(_ query: String, filter: SearchFilter) async throws -> SearchPage {
-        try await withCompletion { completion in
+        try await withCompletion { [self] completion in
             api.search(query: query, filter: filter, completionHandler: completion)
         }
     }
 
     func searchMore(_ continuation: String) async throws -> SearchPage {
-        try await withCompletion { completion in
+        try await withCompletion { [self] completion in
             api.searchMore(continuation: continuation, completionHandler: completion)
         }
     }
 
     func suggestions(_ query: String) async -> [String] {
-        await withCheckedContinuation { cont in
+        await withCheckedContinuation { [self] cont in
             api.suggestions(query: query) { result, _ in
-                cont.resume(returning: result?.items as? [String] ?? [])
+                cont.resume(returning: (result?.items as? [String]) ?? [])
             }
         }
     }
 
     func resolveStreams(_ videoId: String) async throws -> StreamSet {
-        try await withCompletion { completion in
+        try await withCompletion { [self] completion in
             api.resolveStreams(videoId: videoId, completionHandler: completion)
         }
     }
 
     func trending(region: String = "US") async -> [Song] {
-        await withCheckedContinuation { cont in
+        await withCheckedContinuation { [self] cont in
             api.trending(region: region) { songs, _ in
-                cont.resume(returning: songs as? [Song] ?? [])
+                cont.resume(returning: songs ?? [])
             }
         }
     }
 
     func lyrics(title: String, artist: String, durationMs: Int64) async -> LyricsResult? {
-        await withCheckedContinuation { cont in
+        await withCheckedContinuation { [self] cont in
             api.lyrics(title: title, artist: artist, durationMs: durationMs) { result, _ in
                 cont.resume(returning: result)
             }
@@ -134,7 +134,7 @@ final class MusicService {
         ctx?.interpolationQuality = .low
         ctx?.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
 
-        var bestSaturation: (r: Double, g: Double, b: Double) = (0.55, 0.1, 0.2)
+        var bestSaturation = (r: 0.55, g: 0.1, b: 0.2)
         var bestScore = -1.0
         var sumR = 0.0, sumG = 0.0, sumB = 0.0
         let count = width * height
@@ -150,18 +150,21 @@ final class MusicService {
             let score = saturation * (1.0 - abs(luminance - 0.55)) * 4.0
             if score > bestScore {
                 bestScore = score
-                bestSaturation = (r, g, b)
+                bestSaturation = (r: r, g: g, b: b)
             }
         }
         let avg = (sumR / Double(count), sumG / Double(count), sumB / Double(count))
 
+        func color(_ r: Double, _ g: Double, _ b: Double) -> Color {
+            Color(red: r, green: g, blue: b)
+        }
         func darken(_ c: (Double, Double, Double), _ f: Double) -> Color {
-            Color(red: c.0 * f, green: c.1 * f, blue: c.2 * f)
+            color(c.0 * f, c.1 * f, c.2 * f)
         }
         return [
             darken(avg, 0.16),            // deep background wash
             darken(bestSaturation, 0.45), // mid tone
-            Color(bestSaturation),        // accent
+            color(bestSaturation.r, bestSaturation.g, bestSaturation.b), // accent
             darken(bestSaturation, 1.4),  // highlight
         ]
     }

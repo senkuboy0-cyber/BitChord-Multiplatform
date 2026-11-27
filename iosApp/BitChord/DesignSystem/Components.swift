@@ -242,15 +242,26 @@ struct MiniEqualizer: View {
 /// The filter chip row under the search field (All / Songs / Videos / …),
 /// matching the Android app's `PillSegmentedControl`.
 struct PillSegmentedControl<Option: Hashable>: View {
-    let options: [(value: Option, label: String)]
+    struct Choice: Identifiable {
+        let value: Option
+        let label: String
+        var id: Option { value }
+    }
+
+    let options: [Choice]
     @Binding var selection: Option
+
+    init(options: [(value: Option, label: String)], selection: Binding<Option>) {
+        self.options = options.map { Choice(value: $0.value, label: $0.label) }
+        self._selection = selection
+    }
 
     @Namespace private var pillNamespace
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(options, id: \.value) { option in
+                ForEach(options) { option in
                     let selected = option.value == selection
                     Button {
                         withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {

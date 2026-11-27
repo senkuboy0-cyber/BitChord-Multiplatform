@@ -10,7 +10,7 @@ struct SearchView: View {
     @EnvironmentObject var settings: AppSettings
 
     @State private var query = ""
-    @State private var filter: SearchFilter = .ALL
+    @State private var filter: SearchFilter = .all
     @State private var suggestions: [String] = []
     @State private var topResult: Song?
     @State private var resultSongs: [Song] = []
@@ -29,8 +29,8 @@ struct SearchView: View {
             if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 PillSegmentedControl(
                     options: [
-                        (.ALL, "All"), (.SONGS, "Songs"), (.VIDEOS, "Videos"),
-                        (.ARTISTS, "Artists"), (.ALBUMS, "Albums"), (.PLAYLISTS, "Playlists"),
+                        (.all, "All"), (.songs, "Songs"), (.videos, "Videos"),
+                        (.artists, "Artists"), (.albums, "Albums"), (.playlists, "Playlists"),
                     ],
                     selection: $filter
                 )
@@ -177,7 +177,7 @@ struct SearchView: View {
 
                 if !resultSongs.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(filter == .ALL ? "Songs" : "Results")
+                        Text(filter == .all ? "Songs" : "Results")
                             .font(.system(size: 20, weight: .bold))
                             .foregroundColor(.white)
                             .padding(.horizontal, 16)
@@ -390,9 +390,9 @@ struct BrowseRow: View {
 
     var icon: String {
         switch item.type {
-        case .ARTIST: return "person.circle"
-        case .ALBUM: return "square.stack"
-        case .PLAYLIST: return "music.note.list"
+        case .artist: return "person.circle"
+        case .album: return "square.stack"
+        case .playlist: return "music.note.list"
         default: return "music.note"
         }
     }
@@ -401,7 +401,7 @@ struct BrowseRow: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 ZStack {
-                    if item.type == .ARTIST {
+                    if item.type == .artist {
                         AsyncArtwork(urlString: item.thumbnailUrl, cornerRadius: 26)
                             .frame(width: 52, height: 52)
                     } else {
@@ -433,9 +433,9 @@ struct BrowseRow: View {
 extension BrowseType {
     var typeLabel: String {
         switch self {
-        case .ARTIST: return "Artist"
-        case .ALBUM: return "Album"
-        case .PLAYLIST: return "Playlist"
+        case .artist: return "Artist"
+        case .album: return "Album"
+        case .playlist: return "Playlist"
         default: return "Music"
         }
     }

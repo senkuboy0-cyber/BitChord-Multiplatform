@@ -385,8 +385,8 @@ struct NowPlayingView: View {
                 player.toggleShuffle()
             }
             capsuleButton(
-                icon: player.repeatMode == .ONE ? "repeat.1" : "repeat",
-                active: player.repeatMode != .OFF
+                icon: player.repeatMode == .one ? "repeat.1" : "repeat",
+                active: player.repeatMode != .off
             ) {
                 player.cycleRepeat()
             }

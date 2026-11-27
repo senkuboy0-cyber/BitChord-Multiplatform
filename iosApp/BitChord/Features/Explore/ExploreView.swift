@@ -8,7 +8,7 @@ struct ExploreView: View {
 
     @State private var trending: [Song] = []
     @State private var isLoading = true
-    @State private var activeMood: String?
+    @State private var activeMood: ActiveMood?
 
     private let moods: [(name: String, color: Color)] = [
         ("Energize", Color(red: 0.98, green: 0.3, blue: 0.15)),
@@ -36,7 +36,7 @@ struct ExploreView: View {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     ForEach(moods, id: \.name) { mood in
                         MoodCard(name: mood.name, color: mood.color) {
-                            activeMood = mood.name
+                            activeMood = ActiveMood(name: mood.name)
                         }
                     }
                 }
@@ -64,7 +64,7 @@ struct ExploreView: View {
         .refreshable { await loadTrending() }
         .task { await loadTrending() }
         .sheet(item: $activeMood) { mood in
-            MoodSongsView(moodName: mood)
+            MoodSongsView(moodName: mood.name)
                 .presentationDetents([.large])
         }
     }
@@ -79,8 +79,11 @@ struct ExploreView: View {
     }
 }
 
-extension String: Identifiable {
-    public var id: String { self }
+/// A mood the sheet can present; Identifiable so `sheet(item:)` works without
+/// retroactively conforming String.
+struct ActiveMood: Identifiable {
+    let name: String
+    var id: String { name }
 }
 
 /// One mood tile: color stripe + dark duotone body, like the Android sleeve.
@@ -164,7 +167,7 @@ struct MoodSongsView: View {
         }
         .preferredColorScheme(.dark)
         .task {
-            if let page = try? await MusicService.shared.search("\(moodName) music", filter: .SONGS) {
+            if let page = try? await MusicService.shared.search("\(moodName) music", filter: .songs) {
                 withAnimation(Theme.softEase) {
                     songs = page.results.compactMap { result -> Song? in
                         if let track = result as? SearchResultTrack { return track.song }

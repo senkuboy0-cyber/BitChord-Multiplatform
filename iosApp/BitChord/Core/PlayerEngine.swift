@@ -33,7 +33,7 @@ final class PlayerEngine: NSObject, ObservableObject {
     @Published var queueSongs: [Song] = []
     @Published var queueIndex: Int = -1
     @Published var shuffle = false
-    @Published var repeatMode: RepeatMode = .OFF
+    @Published var repeatMode: RepeatMode = .off
     @Published var videoMode = false
     @Published var playbackRate: Float = 1.0
     @Published var isResolving = false
@@ -50,7 +50,7 @@ final class PlayerEngine: NSObject, ObservableObject {
     /// The lyric line currently being sung, for the strip above the scrubber.
     var currentLyricLine: LyricLine? {
         guard let lyrics, lyrics.isSynced else { return nil }
-        let lines = lyrics.syncedLines as? [LyricLine] ?? []
+        let lines = (lyrics.syncedLines as? [LyricLine]) ?? []
         let position = positionMs
         return lines.last { Double($0.startMs) <= position }
     }
@@ -92,18 +92,20 @@ final class PlayerEngine: NSObject, ObservableObject {
             forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
             queue: .main
         ) { [weak self] time in
-            guard let self else { return }
-            self.positionMs = max(0, time.seconds * 1000)
-            if self.durationMs <= 0, let item = self.avPlayer.currentItem {
-                let secs = item.duration.seconds
-                if secs.isFinite && secs > 0 { self.durationMs = secs * 1000 }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.positionMs = max(0, time.seconds * 1000)
+                if self.durationMs <= 0, let item = self.avPlayer.currentItem {
+                    let secs = item.duration.seconds
+                    if secs.isFinite && secs > 0 { self.durationMs = secs * 1000 }
+                }
             }
         }
     }
 
     private func observeEndOfItem() {
         endObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndNotification,
+            forName: AVPlayerItem.didPlayToEndTimeNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
@@ -131,8 +133,8 @@ final class PlayerEngine: NSObject, ObservableObject {
         if let context, !context.isEmpty {
             let start = startIndex ?? context.firstIndex(where: { $0.videoId == song.videoId }) ?? 0
             queue.setQueue(songs: context, startIndex: Int32(start))
-        } else if let existing = (Array(queue.songs)).firstIndex(where: { $0.videoId == song.videoId }) {
-            queue.jump(to: Int32(existing))
+        } else if let existing = (queue.songs ?? []).firstIndex(where: { $0.videoId == song.videoId }) {
+            queue.jumpTo(index: Int32(existing))
         } else {
             queue.setQueue(songs: [song], startIndex: 0)
         }
@@ -141,7 +143,6 @@ final class PlayerEngine: NSObject, ObservableObject {
 
     /// Plays a persisted track (favorite / playlist / history row).
     func play(_ track: TrackItem, context: [TrackItem] = [], startIndex: Int? = nil) {
-        let songs = context.map { service.makeSong(from: $0) }
         let song: Song
         if track.isLocal, let url = LibraryStore.shared.resolveLocalURL(track) {
             song = service.makeLocalSong(track, fileURL: url)
@@ -150,18 +151,18 @@ final class PlayerEngine: NSObject, ObservableObject {
         }
         if context.isEmpty {
             play(song)
-        } else {
-            // Local files must carry their file URL inside the queue.
-            let fullSongs = context.enumerated().map { (i, t) -> Song in
-                if i == (startIndex ?? 0), t.isLocal, let url = LibraryStore.shared.resolveLocalURL(t) {
-                    return service.makeLocalSong(t, fileURL: url)
-                }
-                return service.makeSong(from: t)
-            }
-            let start = startIndex ?? 0
-            queue.setQueue(songs: fullSongs, startIndex: Int32(start))
-            startCurrentTrack()
+            return
         }
+        // Local files must carry their file URL inside the queue.
+        let fullSongs = context.enumerated().map { (i, t) -> Song in
+            if i == (startIndex ?? 0), t.isLocal, let url = LibraryStore.shared.resolveLocalURL(t) {
+                return service.makeLocalSong(t, fileURL: url)
+            }
+            return service.makeSong(from: t)
+        }
+        let start = startIndex ?? 0
+        queue.setQueue(songs: fullSongs, startIndex: Int32(start))
+        startCurrentTrack()
     }
 
     func playNext(_ song: Song) {
@@ -232,7 +233,7 @@ final class PlayerEngine: NSObject, ObservableObject {
     }
 
     func jump(to index: Int) {
-        if queue.jump(to: Int32(index)) {
+        if queue.jumpTo(index: Int32(index)) {
             startCurrentTrack()
         }
     }
@@ -256,7 +257,7 @@ final class PlayerEngine: NSObject, ObservableObject {
     /// Switches between the audio-only rendition and the progressive video one.
     func toggleVideoMode() {
         videoMode.toggle()
-        if let song = currentSong {
+        if currentSong != nil {
             let resumeMs = positionMs
             startCurrentTrack(resumeMs: resumeMs)
         }
@@ -324,7 +325,7 @@ final class PlayerEngine: NSObject, ObservableObject {
                 self.isResolving = false
                 self.loadError = "Could not play this track: \(error.localizedDescription)"
                 // Auto-advance when the queue has more, after a short pause.
-                if (self.Array(queue.songs)).count > 1 {
+                if (queue.songs ?? []).count > 1 {
                     try? await Task.sleep(nanoseconds: 900_000_000)
                     if !Task.isCancelled, self.loadError != nil {
                         if self.queue.advance() {
@@ -337,7 +338,7 @@ final class PlayerEngine: NSObject, ObservableObject {
     }
 
     private func handleTrackEnded() {
-        if repeatMode == .ONE {
+        if repeatMode == .one {
             seek(to: 0)
             avPlayer.play()
             return
@@ -351,7 +352,7 @@ final class PlayerEngine: NSObject, ObservableObject {
     }
 
     private func syncQueueState() {
-        queueSongs = Array(queue.songs)
+        queueSongs = queue.songs ?? []
         queueIndex = Int(queue.currentIndex)
         shuffle = queue.shuffle
         repeatMode = queue.repeatMode

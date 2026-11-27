@@ -4,7 +4,7 @@ import AVFoundation
 /// An AVPlayerLayer-backed video surface. Used by the mini player and the
 /// now-playing screen when video mode is on — AVPlayer serves the same item
 /// to both, so the picture is continuous everywhere.
-struct VideoContainer: View {
+struct VideoContainer: UIViewRepresentable {
     var cornerRadius: CGFloat = 18
     var onTap: (() -> Void)? = nil
 
