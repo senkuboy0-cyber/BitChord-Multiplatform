@@ -50,7 +50,7 @@ final class PlayerEngine: NSObject, ObservableObject {
     /// The lyric line currently being sung, for the strip above the scrubber.
     var currentLyricLine: LyricLine? {
         guard let lyrics, lyrics.isSynced else { return nil }
-        let lines = (lyrics.syncedLines as? [LyricLine]) ?? []
+        let lines = lyrics.syncedLines
         let position = positionMs
         return lines.last { Double($0.startMs) <= position }
     }
@@ -133,7 +133,7 @@ final class PlayerEngine: NSObject, ObservableObject {
         if let context, !context.isEmpty {
             let start = startIndex ?? context.firstIndex(where: { $0.videoId == song.videoId }) ?? 0
             queue.setQueue(songs: context, startIndex: Int32(start))
-        } else if let existing = (queue.songs ?? []).firstIndex(where: { $0.videoId == song.videoId }) {
+        } else if let existing = queue.songs.firstIndex(where: { $0.videoId == song.videoId }) {
             queue.jumpTo(index: Int32(existing))
         } else {
             queue.setQueue(songs: [song], startIndex: 0)
@@ -325,7 +325,7 @@ final class PlayerEngine: NSObject, ObservableObject {
                 self.isResolving = false
                 self.loadError = "Could not play this track: \(error.localizedDescription)"
                 // Auto-advance when the queue has more, after a short pause.
-                if (queue.songs ?? []).count > 1 {
+                if queue.songs.count > 1 {
                     try? await Task.sleep(nanoseconds: 900_000_000)
                     if !Task.isCancelled, self.loadError != nil {
                         if self.queue.advance() {
@@ -352,7 +352,7 @@ final class PlayerEngine: NSObject, ObservableObject {
     }
 
     private func syncQueueState() {
-        queueSongs = queue.songs ?? []
+        queueSongs = queue.songs
         queueIndex = Int(queue.currentIndex)
         shuffle = queue.shuffle
         repeatMode = queue.repeatMode

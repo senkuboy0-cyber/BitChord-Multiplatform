@@ -43,8 +43,9 @@ struct GlassShapeModifier: ViewModifier {
                                 ),
                                 lineWidth: 0.8
                             )
+                    )
+                    .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
             )
-            .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
     }
 }
 

@@ -414,7 +414,7 @@ struct BrowseRow: View {
                         .font(.system(size: 15, weight: .medium))
                         .foregroundColor(.white)
                         .lineLimit(1)
-                    Text(item.subtitle.isEmpty ? item.typeLabel : item.subtitle)
+                    Text(item.subtitle.isEmpty ? item.type.typeLabel : item.subtitle)
                         .font(.system(size: 13))
                         .foregroundColor(Theme.onSurfaceVariant)
                         .lineLimit(1)

@@ -16,7 +16,7 @@ struct LyricsPanel: View {
 
     private var lines: [LyricLine] {
         guard let lyrics = player.lyrics, lyrics.isSynced else { return [] }
-        return lyrics.syncedLines ?? []
+        return lyrics.syncedLines
     }
 
     private var activeIndex: Int {
@@ -155,7 +155,7 @@ struct LyricLineView: View {
 
     var body: some View {
         Group {
-            if isActive, !(line.words ?? []).isEmpty {
+            if isActive, !line.words.isEmpty {
                 karaokeText
             } else {
                 Text(line.text)
@@ -172,7 +172,7 @@ struct LyricLineView: View {
 
     /// Word-by-word sweep: words that started are bright, upcoming ones dim.
     private var karaokeText: Text {
-        let words = line.words ?? []
+        let words = line.words
         var builder = Text("")
         for word in words {
             let sung = positionMs >= Double(word.startMs)

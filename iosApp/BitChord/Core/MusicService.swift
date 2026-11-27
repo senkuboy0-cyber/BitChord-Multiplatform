@@ -54,7 +54,7 @@ final class MusicService {
     func suggestions(_ query: String) async -> [String] {
         await withCheckedContinuation { [self] cont in
             api.suggestions(query: query) { result, _ in
-                cont.resume(returning: (result?.items as? [String]) ?? [])
+                cont.resume(returning: result?.items ?? [])
             }
         }
     }
