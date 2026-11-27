@@ -26,6 +26,10 @@ targets:
     platform: iOS
     sources:
       - path: BitChord
+        excludes:
+          # Documentation is for the repository, not the app bundle.
+          - "**/README.md"
+          - "README.md"
     dependencies:
       # Static Kotlin Multiplatform framework (search / streams / lyrics /
       # queue). XcodeGen references .xcframework paths through the `framework`
