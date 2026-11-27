@@ -27,9 +27,12 @@ targets:
     sources:
       - path: BitChord
     dependencies:
-      # Static Kotlin Multiplatform framework (search / streams / lyrics / queue).
-      - xcframework: ../shared/build/XCFrameworks/release/BitChordShared.xcframework
+      # Static Kotlin Multiplatform framework (search / streams / lyrics /
+      # queue). XcodeGen references .xcframework paths through the `framework`
+      # dependency type; `embed: false` because it is a static framework.
+      - framework: ../shared/build/XCFrameworks/release/BitChordShared.xcframework
         embed: false
+        codeSign: false
     info:
       path: BitChord/Info.plist
       properties:
