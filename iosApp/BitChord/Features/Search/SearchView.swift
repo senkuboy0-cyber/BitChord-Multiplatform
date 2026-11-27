@@ -1,32 +1,38 @@
 import SwiftUI
 import BitChordShared
 
-/// Search: frosted field, filter chips, live suggestions, recent history,
-/// top-result card and grouped sections — the port of the Android search
-/// screen, with paging through the continuation token.
+/// Search — the port of sharedUi's SearchScreen: the pill field, the filter
+/// chips once there are results, live suggestions while typing, the recent
+/// history once the field is empty, the "Top result" card on an unfiltered
+/// search, and the sectioned rows (Songs / Artists / Albums / Playlists)
+/// with 0.5pt dividers between them.
 struct SearchView: View {
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var library: LibraryStore
-    @EnvironmentObject var settings: AppSettings
 
     @State private var query = ""
     @State private var filter: SearchFilter = .all
     @State private var suggestions: [String] = []
-    @State private var topResult: Song?
-    @State private var resultSongs: [Song] = []
-    @State private var resultBrowse: [BrowseItem] = []
+    @State private var results: [SearchResult] = []
     @State private var continuation: String?
     @State private var isLoading = false
     @State private var isLoadingMore = false
     @State private var errorMessage: String?
+    @State private var failed = false
     @FocusState private var fieldFocused: Bool
 
-    private let searchFieldId = "search-field"
+    private var tracks: [Song] {
+        results.compactMap { row in
+            if let top = row as? SearchResultTopTrack { return top.song }
+            if let track = row as? SearchResultTrack { return track.song }
+            return nil
+        }
+    }
 
     var body: some View {
         VStack(spacing: 10) {
             searchField
-            if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+            if hasResults {
                 PillSegmentedControl(
                     options: [
                         (.all, "All"), (.songs, "Songs"), (.videos, "Videos"),
@@ -43,6 +49,10 @@ struct SearchView: View {
         }
     }
 
+    // MARK: - Field
+
+    /// SearchField on Android: the surfaceVariant pill with the glyph, no
+    /// outline, 11pt radius.
     private var searchField: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
@@ -60,99 +70,133 @@ struct SearchView: View {
             if !query.isEmpty {
                 Button {
                     query = ""
-                    clearResults()
-                    fieldFocused = true
+                    suggestions = []
+                    results = []
+                    continuation = nil
+                    errorMessage = nil
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 15))
                         .foregroundColor(Theme.onSurfaceVariant)
                 }
+                .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .glass(cornerRadius: 20)
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(Theme.surfaceVariant)
+        )
+        .padding(.horizontal, Theme.gutter)
     }
+
+    // MARK: - Content
+
+    private var hasResults: Bool {
+        !suggesting && (failed || !results.isEmpty || errorMessage != nil) && !query.isEmpty
+    }
+
+    private var suggesting: Bool {
+        !fieldEmpty && !suggestions.isEmpty && results.isEmpty
+    }
+
+    private var fieldEmpty: Bool { query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     @ViewBuilder
     private var content: some View {
-        if query.trimmingCharacters(in: .whitespaces).isEmpty {
-            historyList
-        } else if isLoading {
-            ScrollView {
-                VStack(spacing: 14) {
-                    ForEach(0..<8, id: \.self) { _ in SkeletonRow() }
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 0) {
+                if fieldEmpty {
+                    recentSearches
+                } else if suggesting && results.isEmpty {
+                    suggestionList
+                } else if isLoading {
+                    VStack(spacing: 10) {
+                        ForEach(0..<8, id: \.self) { _ in SkeletonRow() }
+                    }
+                } else if let errorMessage {
+                    MessageStateView(message: errorMessage, actionLabel: "Retry") {
+                        Task { await runSearch() }
+                    }
+                } else if results.isEmpty {
+                    MessageStateView(message: "No results for “\(query)”.")
+                } else {
+                    resultsList
+                    if isLoadingMore {
+                        VStack(spacing: 10) {
+                            ForEach(0..<3, id: \.self) { _ in SkeletonRow() }
+                        }
+                    }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
             }
-        } else if let errorMessage {
-            VStack(spacing: 10) {
-                Image(systemName: "wifi.exclamationmark")
-                    .font(.system(size: 28))
-                    .foregroundColor(Theme.onSurfaceVariant)
-                Text(errorMessage)
-                    .font(.system(size: 14))
-                    .foregroundColor(Theme.onSurfaceVariant)
-                    .multilineTextAlignment(.center)
-                Button("Try again") { Task { await runSearch() } }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(settings.accentColor)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            resultsList
+            .padding(.bottom, 140)
         }
     }
 
-    // MARK: - History
-
-    private var historyList: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                if library.searchHistory.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "clock.arrow.circlepath")
-                            .font(.system(size: 28))
+    /// searchSuggestions on Android: the live typeahead as plain rows.
+    private var suggestionList: some View {
+        VStack(spacing: 0) {
+            ForEach(suggestions, id: \.self) { term in
+                Button {
+                    query = term
+                    Task { await runSearch() }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 13))
                             .foregroundColor(Theme.onSurfaceVariant)
-                        Text("Recent searches appear here")
-                            .font(.system(size: 14))
-                            .foregroundColor(Theme.onSurfaceVariant)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 90)
-                } else {
-                    HStack {
-                        Text("Recent searches")
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundColor(.white)
+                        Text(term)
+                            .font(Theme.bodyMedium)
+                            .foregroundColor(Theme.onBackground)
+                            .lineLimit(1)
                         Spacer()
-                        Button("Clear") { library.clearSearchHistory() }
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(Theme.onSurfaceVariant)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
+                    .padding(.horizontal, Theme.gutter)
+                    .padding(.vertical, 10)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
 
-                    ForEach(library.searchHistory, id: \.self) { entry in
+    /// recentSearches on Android: the stored history with its remove cross.
+    private var recentSearches: some View {
+        Group {
+            if library.searchHistory.isEmpty {
+                MessageStateView(message: "Search for songs, artists, albums and playlists.")
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Recent searches")
+                        .font(Theme.titleMedium)
+                        .foregroundColor(Theme.onBackground)
+                        .padding(.horizontal, Theme.gutter)
+                        .padding(.bottom, 6)
+                    ForEach(library.searchHistory, id: \.self) { term in
                         Button {
-                            query = entry
+                            query = term
                             Task { await runSearch() }
                         } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: "clock")
-                                    .font(.system(size: 14))
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .font(.system(size: 13))
                                     .foregroundColor(Theme.onSurfaceVariant)
-                                Text(entry)
-                                    .font(.system(size: 15))
-                                    .foregroundColor(.white)
+                                Text(term)
+                                    .font(Theme.bodyMedium)
+                                    .foregroundColor(Theme.onBackground)
                                     .lineLimit(1)
                                 Spacer()
+                                Button {
+                                    library.removeSearch(term)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(Theme.onSurfaceVariant)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 9)
+                            .padding(.horizontal, Theme.gutter)
+                            .padding(.vertical, 10)
                         }
                         .buttonStyle(.plain)
                     }
@@ -161,282 +205,185 @@ struct SearchView: View {
         }
     }
 
-    // MARK: - Results
-
+    /// The results: the Top result card first on an unfiltered search, then
+    /// the sectioned rows — searchSections on Android.
     private var resultsList: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                if !suggestions.isEmpty, fieldFocused {
-                    suggestionsBlock
-                }
-
-                if let topResult {
-                    TopResultCard(song: topResult, context: resultSongs)
-                        .padding(.horizontal, 16)
-                }
-
-                if !resultSongs.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(filter == .all ? "Songs" : "Results")
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 16)
-                        ForEach(resultSongs, id: \.videoId) { song in
-                            SongRow(song: song, context: resultSongs)
-                        }
-                        .padding(.horizontal, 16)
-                    }
-                }
-
-                if !resultBrowse.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Artists & albums")
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 16)
-                        ForEach(resultBrowse, id: \.browseId) { item in
-                            BrowseRow(item: item) {
-                                query = item.title
-                                Task { await runSearch() }
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                    }
-                }
-
-                if let continuation {
-                    Button {
-                        Task { await loadMore(continuation) }
-                    } label: {
-                        HStack {
-                            if isLoadingMore { ProgressView().tint(.white) }
-                            Text("Load more")
-                                .font(.system(size: 14, weight: .semibold))
-                        }
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .glass(cornerRadius: 18)
-                    }
-                    .buttonStyle(.pressable)
-                    .padding(.horizontal, 16)
-                    .disabled(isLoadingMore)
-                } else if resultSongs.isEmpty && resultBrowse.isEmpty && !isLoading {
-                    Text("No results")
-                        .font(.system(size: 14))
-                        .foregroundColor(Theme.onSurfaceVariant)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 40)
-                }
-            }
-            .padding(.vertical, 12)
-        }
-    }
-
-    private var suggestionsBlock: some View {
         VStack(spacing: 0) {
-            ForEach(suggestions.prefix(6), id: \.self) { suggestion in
-                Button {
-                    query = suggestion
-                    fieldFocused = false
-                    Task { await runSearch() }
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 13))
-                            .foregroundColor(Theme.onSurfaceVariant)
-                        Text(suggestion)
-                            .font(.system(size: 14))
-                            .foregroundColor(.white.opacity(0.9))
-                            .lineLimit(1)
-                        Spacer()
+            if filter == .all, let top = topResult {
+                TopResultCard(song: top) {
+                    player.play(top, context: tracks)
+                }
+            }
+            ForEach(sections, id: \.title) { section in
+                if let title = section.title {
+                    Text(title)
+                        .font(Theme.titleSmall)
+                        .foregroundColor(Theme.onSurface)
+                        .padding(.horizontal, Theme.gutter)
+                        .padding(.top, 16)
+                        .padding(.bottom, 6)
+                }
+                VStack(spacing: 0) {
+                    ForEach(Array(section.rows.enumerated()), id: \.element.id) { index, row in
+                        rowView(row)
+                        if index < section.rows.count - 1 {
+                            Divider()
+                                .overlay(Theme.outline)
+                                .padding(.leading, Theme.gutter + 68)
+                        }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .glass(cornerRadius: 18)
-        .padding(.horizontal, 16)
-    }
-
-    // MARK: - Search logic
-
-    private func runSearch() async {
-        let text = query.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty else { clearResults(); return }
-        fieldFocused = false
-        isLoading = true
-        errorMessage = nil
-        library.addSearch(text)
-        do {
-            let page = try await MusicService.shared.search(text, filter: filter)
-            withAnimation(Theme.softEase) {
-                apply(page)
-            }
-        } catch {
-            errorMessage = "Search failed. Check your connection and try again."
-        }
-        isLoading = false
-    }
-
-    private func apply(_ page: SearchPage) {
-        var songs: [Song] = []
-        var browse: [BrowseItem] = []
-        var top: Song?
-        for result in page.results {
-            if let track = result as? SearchResultTrack {
-                if top == nil { top = track.song } else { songs.append(track.song) }
-            } else if let topTrack = result as? SearchResultTopTrack {
-                top = topTrack.song
-            } else if let browseResult = result as? SearchResultBrowse {
-                browse.append(browseResult.item)
-            }
-        }
-        topResult = top
-        resultSongs = songs
-        resultBrowse = browse
-        continuation = page.continuation
-    }
-
-    private func loadMore(_ token: String) async {
-        guard !isLoadingMore else { return }
-        isLoadingMore = true
-        if let page = try? await MusicService.shared.searchMore(token) {
-            for result in page.results {
-                if let track = result as? SearchResultTrack {
-                    resultSongs.append(track.song)
-                } else if let topTrack = result as? SearchResultTopTrack {
-                    resultSongs.append(topTrack.song)
                 }
             }
-            continuation = page.continuation
         }
-        isLoadingMore = false
     }
+
+    @ViewBuilder
+    private func rowView(_ row: SearchResult) -> some View {
+        if let top = row as? SearchResultTopTrack {
+            SongRow(song: top.song, context: tracks, searchPlayingStyle: true)
+        } else if let track = row as? SearchResultTrack {
+            SongRow(song: track.song, context: tracks, searchPlayingStyle: true)
+        } else if let browse = row as? SearchResultBrowse {
+            BrowseRow(item: browse.item) {
+                Task { await openBrowse(browse.item) }
+            }
+        }
+    }
+
+    private struct SearchSection {
+        let title: String?
+        let rows: [SearchResult]
+    }
+
+    /// searchSections: the mixed page only read at a glance, so it is
+    /// grouped by type — exactly the Android grouping.
+    private var sections: [SearchSection] {
+        if filter != .all { return [SearchSection(nil, results)] }
+        let browses = results.compactMap { row -> BrowseItem? in
+            (row as? SearchResultBrowse)?.item
+        }
+        let trackRows = results.filter { $0 is SearchResultTrack }
+        return [
+            SearchSection("Songs", trackRows),
+            SearchSection("Artists", browses.filter { $0.type == .artist }.compactMap { item in
+                browseRow(for: item)
+            }),
+            SearchSection("Albums", browses.filter { $0.type == .album }.compactMap { item in
+                browseRow(for: item)
+            }),
+            SearchSection("Playlists", browses.filter { $0.type == .playlist }.compactMap { item in
+                browseRow(for: item)
+            }),
+        ].filter { !$0.rows.isEmpty }
+    }
+
+    /// A browse hit is stored as the sealed subclass carrying the item.
+    private func browseRow(for item: BrowseItem) -> SearchResult? {
+        results.first { ($0 as? SearchResultBrowse)?.item.browseId == item.browseId }
+    }
+
+    private var topResult: Song? {
+        (results.first { $0 is SearchResultTopTrack } as? SearchResultTopTrack)?.song
+    }
+
+    // MARK: - Actions
 
     private func refreshSuggestions(_ text: String) async {
-        guard text.count >= 2, fieldFocused else {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else {
             suggestions = []
             return
         }
-        let items = await MusicService.shared.suggestions(text)
-        if query == text {
-            suggestions = items
+        suggestions = await MusicService.shared.suggestions(trimmed)
+    }
+
+    private func runSearch() async {
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        library.addSearch(trimmed)
+        isLoading = true
+        errorMessage = nil
+        suggestions = []
+        do {
+            let page = try await MusicService.shared.search(trimmed, filter: filter)
+            withAnimation(Theme.softEase) {
+                results = page.results
+                continuation = page.continuation
+                isLoading = false
+                failed = false
+            }
+        } catch {
+            isLoading = false
+            failed = true
+            errorMessage = "The search could not be completed."
         }
     }
 
-    private func clearResults() {
-        resultSongs = []
-        resultBrowse = []
-        topResult = nil
-        continuation = nil
-        suggestions = []
-        errorMessage = nil
+    private func openBrowse(_ item: BrowseItem) async {
+        // A browse hit opens its page; the shared client has no release page
+        // yet, so its name is searched the way the mood sheet does.
+        let page = try? await MusicService.shared.search(item.title, filter: .all)
+        if let songs = page?.songsOnly(), !songs.isEmpty {
+            player.play(songs[0], context: songs)
+        }
     }
 }
 
 // MARK: - Top result card
 
-/// The big card at the head of an unfiltered search — artwork, title, artist
-/// and a play button, like the Android musicCardShelf top result.
+/// TopResultCard on Android: "Top result" over a 72pt artwork, titleLarge
+/// title, bodyMedium artist, and the ⋯ at the end — filling the width.
 struct TopResultCard: View {
     let song: Song
-    let context: [Song]
+    let onPlay: () -> Void
 
     @EnvironmentObject var player: PlayerEngine
-    @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var library: LibraryStore
+    @State private var menuOpen = false
 
     var body: some View {
-        Button {
-            player.play(song, context: context.isEmpty ? nil : context)
-        } label: {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Top result")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(Theme.onSurface)
             HStack(spacing: 14) {
-                AsyncArtwork(urlString: song.thumbnailUrl, cornerRadius: 12)
-                    .frame(width: 92, height: 92)
-                VStack(alignment: .leading, spacing: 5) {
+                AsyncArtwork(urlString: song.thumbnailUrl, cornerRadius: 10)
+                    .frame(width: 72, height: 72)
+                VStack(alignment: .leading, spacing: 4) {
                     Text(song.title)
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundColor(.white)
+                        .font(Theme.titleLarge)
+                        .foregroundColor(Theme.onSurface)
                         .lineLimit(2)
-                        .multilineTextAlignment(.leading)
                     Text(song.artist)
-                        .font(.system(size: 13))
+                        .font(Theme.bodyMedium)
                         .foregroundColor(Theme.onSurfaceVariant)
                         .lineLimit(1)
-                    HStack(spacing: 6) {
-                        Image(systemName: "play.fill")
-                        Text("Play")
-                    }
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(settings.accentColor)
-                    .padding(.top, 4)
                 }
                 Spacer(minLength: 0)
+                Menu {
+                    SongMenuContent(song: song)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(Theme.onSurface)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
             }
-            .padding(12)
-            .glass(cornerRadius: 20)
         }
-        .buttonStyle(.pressable)
+        .padding(.horizontal, Theme.gutter)
+        .padding(.top, 18)
+        .padding(.bottom, 8)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onPlay)
     }
 }
 
-// MARK: - Browse row (artist / album / playlist)
-
-struct BrowseRow: View {
-    let item: BrowseItem
-    let action: () -> Void
-
-    var icon: String {
-        switch item.type {
-        case .artist: return "person.circle"
-        case .album: return "square.stack"
-        case .playlist: return "music.note.list"
-        default: return "music.note"
-        }
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                ZStack {
-                    if item.type == .artist {
-                        AsyncArtwork(urlString: item.thumbnailUrl, cornerRadius: 26)
-                            .frame(width: 52, height: 52)
-                    } else {
-                        AsyncArtwork(urlString: item.thumbnailUrl, cornerRadius: 8)
-                            .frame(width: 52, height: 52)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.title)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                    Text(item.subtitle.isEmpty ? item.type.typeLabel : item.subtitle)
-                        .font(.system(size: 13))
-                        .foregroundColor(Theme.onSurfaceVariant)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Image(systemName: icon)
-                    .font(.system(size: 14))
-                    .foregroundColor(Theme.onSurfaceVariant)
-            }
-            .padding(.vertical, 5)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-extension BrowseType {
-    var typeLabel: String {
-        switch self {
-        case .artist: return "Artist"
-        case .album: return "Album"
-        case .playlist: return "Playlist"
-        default: return "Music"
-        }
+extension SearchResult: Identifiable {
+    public var id: String {
+        if let top = self as? SearchResultTopTrack { return "top_\(top.song.videoId)" }
+        if let track = self as? SearchResultTrack { return "track_\(track.song.videoId)" }
+        if let browse = self as? SearchResultBrowse { return "browse_\(browse.item.browseId)" }
+        return String(describing: self)
     }
 }

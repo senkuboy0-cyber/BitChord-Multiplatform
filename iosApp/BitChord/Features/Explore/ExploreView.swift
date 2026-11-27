@@ -1,129 +1,170 @@
 import SwiftUI
 import BitChordShared
 
-/// Explore: a responsive grid of mood & genre cards (duotone-tinted, like the
-/// Android app's MoodGenreSleeve) over the trending feed.
+/// Explore — the port of sharedUi's ExploreScreen: a grid of mood and genre
+/// cards, each a solid colour stripe down its left with the category's cover
+/// filling the rest as a duotone of the stripe's colour, white bold title
+/// over a soft shade. MOOD_CARD_ASPECT 1.72, stripe 28% of the width, and
+/// the server's own stripe colour when it sends one.
 struct ExploreView: View {
     @EnvironmentObject var player: PlayerEngine
 
-    @State private var trending: [Song] = []
+    @State private var sections: [MoodGenreSection] = []
     @State private var isLoading = true
-    @State private var activeMood: ActiveMood?
+    @State private var failed = false
+    @State private var activeMood: MoodGenre?
 
-    private let moods: [(name: String, color: Color)] = [
-        ("Energize", Color(red: 0.98, green: 0.3, blue: 0.15)),
-        ("Feel good", Color(red: 1.0, green: 0.65, blue: 0.0)),
-        ("Romance", Color(red: 0.95, green: 0.2, blue: 0.45)),
-        ("Sad", Color(red: 0.35, green: 0.45, blue: 0.95)),
-        ("Chill", Color(red: 0.1, green: 0.7, blue: 0.6)),
-        ("Focus", Color(red: 0.45, green: 0.35, blue: 0.8)),
-        ("Workout", Color(red: 0.9, green: 0.15, blue: 0.2)),
-        ("Sleep", Color(red: 0.25, green: 0.35, blue: 0.5)),
-        ("Party", Color(red: 0.85, green: 0.2, blue: 0.75)),
-        ("Jazz", Color(red: 0.55, green: 0.4, blue: 0.25)),
-        ("Hip-Hop", Color(red: 0.95, green: 0.4, blue: 0.1)),
-        ("Rock", Color(red: 0.4, green: 0.4, blue: 0.45)),
-    ]
+    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 12) {
                 Text("Explore")
-                    .font(.system(size: 34, weight: .heavy))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 16)
+                    .font(Theme.display)
+                    .foregroundColor(Theme.onBackground)
+                    .padding(.horizontal, Theme.gutter)
+                    .padding(.top, 8)
+                    .padding(.bottom, 6)
 
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    ForEach(moods, id: \.name) { mood in
-                        MoodCard(name: mood.name, color: mood.color) {
-                            activeMood = ActiveMood(name: mood.name)
+                if isLoading && sections.isEmpty {
+                    LazyVGrid(columns: columns, spacing: 12) {
+                        ForEach(0..<8, id: \.self) { _ in
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Theme.surfaceVariant)
+                                .aspectRatio(1.72, contentMode: .fit)
                         }
                     }
-                }
-                .padding(.horizontal, 16)
-
-                if isLoading {
-                    VStack(spacing: 14) {
-                        ForEach(0..<6, id: \.self) { _ in SkeletonRow() }
+                    .shimmer()
+                    .padding(.horizontal, Theme.gutter)
+                } else if failed && sections.isEmpty {
+                    MessageStateView(
+                        message: "Nothing to explore right now.",
+                        actionLabel: "Retry"
+                    ) {
+                        Task { await load() }
                     }
-                    .padding(.horizontal, 16)
                 } else {
-                    VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "Trending now")
-                        VStack(spacing: 0) {
-                            ForEach(Array(trending.enumerated()), id: \.element.videoId) { _, song in
-                                SongRow(song: song, context: trending)
+                    LazyVGrid(columns: columns, spacing: 12) {
+                        ForEach(moods, id: \.browseId) { mood in
+                            MoodGenreCard(item: mood) {
+                                activeMood = mood
                             }
                         }
-                        .padding(.horizontal, 16)
                     }
+                    .padding(.horizontal, Theme.gutter)
                 }
             }
-            .padding(.top, 8)
+            .padding(.bottom, 140)
         }
-        .refreshable { await loadTrending() }
-        .task { await loadTrending() }
+        .refreshable { await load() }
+        .task { await load() }
         .sheet(item: $activeMood) { mood in
-            MoodSongsView(moodName: mood.name)
+            MoodSongsView(mood: mood)
                 .presentationDetents([.large])
         }
     }
 
-    private func loadTrending() async {
-        isLoading = trending.isEmpty
-        let songs = await MusicService.shared.trending()
+    /// Moods and genres read as one grid; the server's grouping only decides
+    /// the order — ExploreScreen's flatMap before the grid.
+    private var moods: [MoodGenre] {
+        sections.flatMap(\.items)
+    }
+
+    private func load() async {
+        if sections.isEmpty { isLoading = true }
+        let result = await MusicService.shared.moodAndGenres()
         withAnimation(Theme.softEase) {
-            trending = songs
+            sections = result
             isLoading = false
+            failed = result.isEmpty
         }
     }
 }
 
-/// A mood the sheet can present; Identifiable so `sheet(item:)` works without
-/// retroactively conforming String.
-struct ActiveMood: Identifiable {
-    let name: String
-    var id: String { name }
+extension MoodGenre: Identifiable {
+    public var id: String { browseId }
 }
 
-/// One mood tile: color stripe + dark duotone body, like the Android sleeve.
-struct MoodCard: View {
-    let name: String
-    let color: Color
+// MARK: - Mood card
+
+/// MoodGenreSleeve on Android: the stripe is the mood colour itself lerped
+/// 8% toward black, the cover area is a duotone of the colour (shadow 68%
+/// and highlight 32%), the title white and bold with a soft shade under it.
+struct MoodGenreCard: View {
+    let item: MoodGenre
     let action: () -> Void
+
+    private var stripe: Color {
+        let base = item.stripeColor.map { Color(hex: UInt32(truncatingIfNeeded: $0 & 0xFFFFFF)) }
+            ?? MoodFallback.color(for: item.title)
+        // A touch of black keeps YouTube's pastel from glowing on black.
+        return base.opacity(0.92)
+    }
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 0) {
-                Rectangle()
-                    .fill(color)
-                    .frame(width: 26)
-                ZStack(alignment: .bottomLeading) {
-                    color.opacity(0.18)
-                    Text(name)
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(.white)
-                        .padding(10)
+            ZStack(alignment: .leading) {
+                stripe
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                        .frame(width: 0)
                 }
+                // The cover fills the 72% right of the stripe as a duotone.
+                GeometryReader { geo in
+                    ZStack(alignment: .trailing) {
+                        Rectangle()
+                            .fill(duotonePlaceholder)
+                        if let url = item.thumbnailUrl {
+                            AsyncArtwork(urlString: url, cornerRadius: 0)
+                                .frame(width: geo.size.width * 0.72, height: geo.size.height)
+                                .saturation(0)
+                                .overlay(stripe.blendMode(.multiply).opacity(0.55))
+                        }
+                    }
+                }
+                // White type over a soft shade, top-leading.
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(item.title)
+                        .font(Theme.titleMedium)
+                        .fontWeight(.bold)
+                        .foregroundColor(.white)
+                        .lineLimit(2)
+                        .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black.opacity(0.24), location: 0),
+                            .init(color: .clear, location: 0.62),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .allowsHitTesting(false)
+                )
             }
-            .frame(height: 64)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(color.opacity(0.4), lineWidth: 0.8)
-            )
+            .aspectRatio(1.72, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.pressable)
     }
+
+    private var duotonePlaceholder: Color {
+        stripe.opacity(0.35)
+    }
 }
 
-/// The songs of one mood, loaded as a search.
+// MARK: - Mood songs sheet
+
+/// The category's playlist — what the Android app opens on a mood tap, as a
+/// list of that category's tracks with the sleeve's colour in the heading.
 struct MoodSongsView: View {
-    let moodName: String
+    let mood: MoodGenre
 
     @EnvironmentObject var player: PlayerEngine
-    @Environment(\.dismiss) private var dismiss
-
     @State private var songs: [Song] = []
     @State private var isLoading = true
 
@@ -131,54 +172,46 @@ struct MoodSongsView: View {
         NavigationStack {
             Group {
                 if isLoading {
-                    VStack(spacing: 14) {
-                        ForEach(0..<8, id: \.self) { _ in SkeletonRow() }
-                        Spacer()
-                    }
-                    .padding(.top, 16)
-                } else if songs.isEmpty {
                     VStack(spacing: 10) {
-                        Image(systemName: "music.note")
-                            .font(.system(size: 30))
-                            .foregroundColor(Theme.onSurfaceVariant)
-                        Text("Nothing found for this mood")
-                            .font(.system(size: 14))
-                            .foregroundColor(Theme.onSurfaceVariant)
+                        ForEach(0..<8, id: \.self) { _ in SkeletonRow() }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if songs.isEmpty {
+                    MessageStateView(message: "Nothing in \(mood.title) right now.")
                 } else {
-                    ScrollView {
+                    ScrollView(showsIndicators: false) {
                         VStack(spacing: 0) {
-                            ForEach(songs, id: \.videoId) { song in
+                            ForEach(Array(songs.enumerated()), id: \.element.videoId) { index, song in
                                 SongRow(song: song, context: songs)
+                                Divider()
+                                    .overlay(Theme.outline)
+                                    .padding(.leading, Theme.gutter + 68)
                             }
                         }
-                        .padding(.vertical, 8)
+                        .padding(.bottom, 120)
                     }
                 }
             }
-            .navigationTitle(moodName)
+            .navigationTitle(mood.title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
-            }
         }
         .preferredColorScheme(.dark)
-        .task {
-            if let page = try? await MusicService.shared.search("\(moodName) music", filter: .songs) {
-                withAnimation(Theme.softEase) {
-                    songs = page.results.compactMap { result -> Song? in
-                        if let track = result as? SearchResultTrack { return track.song }
-                        if let top = result as? SearchResultTopTrack { return top.song }
-                        return nil
-                    }
-                    isLoading = false
+        .task { await load() }
+    }
+
+    private func load() async {
+        // The category page is searched the way the Android app resolves a
+        // mood: its title finds its tracks.
+        if let page = try? await MusicService.shared.search("\(mood.title) music", filter: .songs) {
+            withAnimation(Theme.softEase) {
+                songs = page.results.compactMap { row in
+                    if let top = row as? SearchResultTopTrack { return top.song }
+                    if let track = row as? SearchResultTrack { return track.song }
+                    return nil
                 }
-            } else {
                 isLoading = false
             }
+        } else {
+            isLoading = false
         }
     }
 }

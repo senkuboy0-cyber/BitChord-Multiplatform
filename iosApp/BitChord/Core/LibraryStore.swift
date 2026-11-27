@@ -197,6 +197,11 @@ final class LibraryStore: ObservableObject {
         searchHistory = []
     }
 
+    /// Removes one term from the recent list — the row's ✕ button.
+    func removeSearch(_ term: String) {
+        searchHistory.removeAll { $0.caseInsensitiveCompare(term) == .orderedSame }
+    }
+
     // MARK: - Local files
 
     /// Imports audio/video files chosen with the file importer; stores

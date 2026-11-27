@@ -2,6 +2,8 @@ package com.music.bitchord.multiplatform
 
 import com.music.bitchord.data.model.BrowseItem
 import com.music.bitchord.data.model.BrowseType
+import com.music.bitchord.data.model.MoodGenre
+import com.music.bitchord.data.model.MoodGenreSection
 import com.music.bitchord.data.model.SearchFilter
 import com.music.bitchord.data.model.SearchResult
 import com.music.bitchord.data.model.Song
@@ -154,6 +156,64 @@ internal class InnerTubeClient(private val client: HttpClient) {
     private fun bestThumb(thumb: JsonElement?): String? {
         val thumbs = thumb?.obj()?.get("thumbnails")?.arr() ?: return null
         return thumbs.lastOrNull()?.obj()?.get("url")?.content()
+    }
+
+    // ------------------------------------------------------------------
+    // Browse (Explore's moods and genres, the signed-in shelves)
+    // ------------------------------------------------------------------
+
+    /**
+     * A raw InnerTube `browse` call as the WEB_REMIX client. Exposed so the
+     * platform layers can reach whatever the phone app reaches; the wrappers
+     * around it below parse the two pages the phone app's own screens need.
+     */
+    suspend fun browse(browseId: String, params: String? = null): JsonObject {
+        val body = buildJsonObject {
+            putJsonObject("context") { put("client", clientContext(webRemix)) }
+            put("browseId", browseId)
+            params?.let { put("params", it) }
+        }
+        return post("browse", webRemix, body) ?: throw MusicApiException("browse request failed")
+    }
+
+    /**
+     * Explore's mood and genre buttons, off `FEmusic_moods_and_genres` — the
+     * same call the Android app makes through its repository. Sections the
+     * server repeats as shortcuts further down the page are dropped, as is
+     * the "For you" block, exactly as the phone's parser does.
+     */
+    suspend fun moodAndGenres(): List<MoodGenreSection> {
+        val root = browse("FEmusic_moods_and_genres")
+        val sections = root["contents"]?.obj()
+            ?.get("singleColumnBrowseResultsRenderer")?.obj()?.get("tabs")?.arr()?.firstOrNull()
+            ?.obj()?.get("tabRenderer")?.obj()?.get("content")?.obj()
+            ?.get("sectionListRenderer")?.obj()?.get("contents")?.arr()
+            ?: return emptyList()
+        val parsed = sections.mapNotNull { section ->
+            val grid = section.obj()?.get("gridRenderer")?.obj() ?: return@mapNotNull null
+            val title = grid["header"]?.obj()?.get("gridHeaderRenderer")?.obj()?.get("title").let(::joinedText)
+            val items = grid["items"]?.arr().orEmpty().mapNotNull { item ->
+                val button = item.obj()?.get("musicNavigationButtonRenderer")?.obj() ?: return@mapNotNull null
+                val endpoint = button["clickCommand"]?.obj()?.get("browseEndpoint")?.obj()
+                    ?: button["navigationEndpoint"]?.obj()?.get("browseEndpoint")?.obj()
+                    ?: return@mapNotNull null
+                val browseId = endpoint["browseId"]?.content() ?: return@mapNotNull null
+                val label = button["buttonText"].let(::joinedText).takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                MoodGenre(
+                    title = label,
+                    browseId = browseId,
+                    params = endpoint["params"]?.content(),
+                    stripeColor = button["solid"]?.obj()?.get("leftStripeColor")?.content()?.toLongOrNull(),
+                )
+            }
+            if (title.isBlank() || items.isEmpty()) null else MoodGenreSection(title, items)
+        }
+        return parsed.filterIndexed { index, section ->
+            val later = parsed.drop(index + 1)
+                .flatMapTo(HashSet()) { it.items.map { item -> item.browseId to item.params } }
+            val shortcuts = section.items.any { (it.browseId to it.params) in later }
+            !shortcuts && !section.title.equals("For you", ignoreCase = true)
+        }
     }
 
     // ------------------------------------------------------------------

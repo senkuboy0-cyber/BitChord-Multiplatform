@@ -12,12 +12,17 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   # ------------------------------------------------------------------
   # Android: the full phone app exactly as the original repo ships it.
-  # Two flavors of output:
-  #   * prod release APK — R8-optimised, unsigned without a keystore
-  #   * prod debug APK   — debug-key signed, installable right away
+  # Both outputs are built every time:
+  #   * prod release APK — R8-optimised, then signed with the debug key so
+  #     it installs directly (no upload keystore exists in CI); still the
+  #     release, non-debuggable runtime, so no lag and no debug overhead.
+  #   * prod debug APK — the plain debug build, for debugging.
   # ------------------------------------------------------------------
   android:
     name: Android APK
@@ -35,12 +40,28 @@ jobs:
       - name: Setup Gradle (cached)
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build prod release APK (unsigned without keystore)
+      - name: Build prod release APK (R8) and sign with the debug key
         run: |
           chmod +x gradlew
+          # The release build leaves an unsigned APK when no keystore is
+          # configured; sign it with the debug keystore so the file the
+          # Release carries installs on a phone straight away.
           ./gradlew :app:assembleProdRelease --no-daemon --stacktrace
+          APK=$(ls app/build/outputs/apk/prod/release/*.apk | head -1)
+          if [[ "$APK" != *"-signed.apk" ]]; then
+            KS="$HOME/.android/debug.keystore"
+            if [ ! -f "$KS" ]; then
+              keytool -genkeypair -keystore "$KS" -storepass android \
+                -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" \
+                -keyalg RSA -keysize 2048 -validity 10000
+            fi
+            OUT="${APK%.apk}-signed.apk"
+            "$ANDROID_HOME/build-tools"/*/apksigner sign --ks "$KS" \
+              --ks-pass pass:android --key-pass pass:android --out "$OUT" "$APK"
+            mv "$OUT" "$APK"
+          fi
 
-      - name: Build prod debug APK (debug-key signed, installs directly)
+      - name: Build prod debug APK
         run: |
           ./gradlew :app:assembleProdDebug --no-daemon --stacktrace
 
@@ -65,8 +86,8 @@ jobs:
   # ------------------------------------------------------------------
   ios:
     name: iOS IPA (unsigned)
-    # macos-latest + newest Xcode: iOS 26 SDK, and the same image will move
-    # forward with Apple instead of pinning to one year's tools.
+    # macos-latest + newest Xcode: the image moves forward with Apple
+    # instead of pinning to one year's tools.
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -137,20 +158,21 @@ jobs:
           if-no-files-found: error
 
   # ------------------------------------------------------------------
-  # Release: attaches both builds to a GitHub Release on every v* tag.
+  # Release: on every push to main this publishes (or updates) a rolling
+  # "latest" Release with both builds attached; on a v* tag it publishes a
+  # versioned Release. Either way the pipeline publishes by itself — no
+  # manual step, no tag to remember to push.
   # ------------------------------------------------------------------
   release:
     name: Publish release
-    if: startsWith(github.ref, 'refs/tags/v')
     needs: [android, ios]
+    if: github.event_name == 'push' && !github.event.pull_request
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download Android APK
+      - name: Download Android APKs
         uses: actions/download-artifact@v4
         with:
           name: BitChord-Android
@@ -162,16 +184,38 @@ jobs:
           name: BitChord-iOS
           path: release/BitChord-iOS
 
-      - name: Rename release files
+      - name: Name the release files
         run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "$TAG" = "main" ]; then TAG="latest"; fi
           cd release/BitChord-Android
-          for f in *.apk; do mv "$f" "BitChord-${GITHUB_REF_NAME}-${f}"; done
+          for f in *.apk; do mv "$f" "BitChord-${TAG}-${f}"; done
           cd ../BitChord-iOS
-          mv BitChord-unsigned.ipa "BitChord-${GITHUB_REF_NAME}-unsigned.ipa"
+          mv BitChord-unsigned.ipa "BitChord-${TAG}-unsigned.ipa"
           cd ../..
           find release -type f | sort
 
-      - name: Create GitHub Release
+      - name: Publish the rolling "latest" release (main) or a tagged release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest build
+          body: |
+            Rolling build from `main` — updated automatically on every push.
+
+            * BitChord-*-prod-release.apk — the Android app, R8-optimised release runtime, debug-key signed so it installs directly.
+            * BitChord-*-prod-debug.apk — the Android debug build.
+            * BitChord-*-unsigned.ipa — the iOS app (unsigned; sideload with AltStore/Sideloadly).
+          files: |
+            release/BitChord-Android/*.apk
+            release/BitChord-iOS/*.ipa
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish a versioned release (v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |

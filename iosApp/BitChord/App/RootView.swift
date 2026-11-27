@@ -1,33 +1,32 @@
 import SwiftUI
 import BitChordShared
 
-enum AppTab: String, CaseIterable {
-    case home, explore, search, library, settings
+/// The Android app's tab order: Home, Explore, Radio (mixes), Library,
+/// Search — TAB_HOME..TAB_SEARCH in MainActivity. Radio stays a stub page
+/// in this build (it needs the signed-in account's mixes), but its tab and
+/// glyph keep their place so the bar reads the same.
+enum AppTab: Int, CaseIterable {
+    case home = 0
+    case explore = 1
+    case radio = 2
+    case library = 3
+    case search = 4
 
     var title: String {
         switch self {
         case .home: return "Listen Now"
         case .explore: return "Explore"
-        case .search: return "Search"
+        case .radio: return "Radio"
         case .library: return "Library"
-        case .settings: return "Settings"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .home: return "play.square.stack"
-        case .explore: return "square.grid.2x2"
-        case .search: return "magnifyingglass"
-        case .library: return "music.note.list"
-        case .settings: return "gearshape"
+        case .search: return "Search"
         }
     }
 }
 
-/// The root: screen content behind a floating glass tab bar, a mini player
-/// pill, and a full-screen player that expands out of it with a shared-element
-/// artwork flight — the same structure as the Android app's dock.
+/// The root: the tab's screen behind, the mini player pill and the glass
+/// tab pill floating over it, and the full player expanding out of the pill
+/// with a shared-element artwork flight — MainActivity's scaffold with the
+/// GlassNavBar structure collapsed to its SwiftUI bones.
 struct RootView: View {
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var settings: AppSettings
@@ -43,9 +42,6 @@ struct RootView: View {
             )
 
             screenContainer
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    Color.clear.frame(height: 0)
-                }
                 .padding(.bottom, contentBottomPadding)
 
             VStack(spacing: 10) {
@@ -55,7 +51,7 @@ struct RootView: View {
                 }
                 GlassTabBar(selectedTab: $selectedTab)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, Theme.gutter)
             .padding(.bottom, 8)
 
             if showPlayer {
@@ -75,6 +71,8 @@ struct RootView: View {
             : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom))
     }
 
+    /// The bar stack's height: the mini player (58) + gap (10) + the tab
+    /// pill (54) + its lift (8) — content clears it exactly.
     private var contentBottomPadding: CGFloat {
         (player.currentSong != nil ? 148 : 92)
     }
@@ -85,20 +83,34 @@ struct RootView: View {
             switch selectedTab {
             case .home: HomeView()
             case .explore: ExploreView()
-            case .search: SearchView()
+            case .radio: MessageStateView(
+                message: "Radio mixes need a signed-in account.",
+                actionLabel: "Sign in with Google"
+            ) {
+                Task { await presentSignIn() }
+            }
             case .library: LibraryView()
-            case .settings: SettingsView()
+            case .search: SearchView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func presentSignIn() async {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .first
+        guard let window else { return }
+        _ = await GoogleSignIn.shared.signIn(presentationContext: window)
     }
 }
 
 // MARK: - Glass tab bar
 
-/// The floating frosted tab pill. Mirrors the Android FloatingBottomBar:
-/// five items, a lit selection, springy presses, and a scroll-to-top on
-/// re-tap (wired through the tab's title tap).
+/// The floating frosted tab pill — FloatingTabBar's structure: the tabs in
+/// a 50%-radius pill of glass, the lit selection sliding between them with
+/// matched geometry, springy presses, selection haptics, and a re-tap on
+/// the active tab scrolling the feed back to its top.
 struct GlassTabBar: View {
     @Binding var selectedTab: AppTab
     @Namespace private var selectionNamespace
@@ -114,19 +126,16 @@ struct GlassTabBar: View {
                     UISelectionFeedbackGenerator().selectionChanged()
                 } label: {
                     VStack(spacing: 4) {
-                        Image(systemName: tab.icon)
-                            .font(.system(size: 17, weight: .semibold))
-                            .symbolRenderingMode(.hierarchical)
                         Text(tab.title)
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                     }
                     .foregroundColor(selected ? .white : Theme.onSurfaceVariant)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
+                    .padding(.vertical, 11)
                     .background {
                         if selected {
                             Capsule(style: .continuous)
-                                .fill(Color.white.opacity(0.12))
+                                .fill(Color.white.opacity(0.14))
                                 .matchedGeometryEffect(id: "tabSelection", in: selectionNamespace)
                         }
                     }
@@ -140,13 +149,16 @@ struct GlassTabBar: View {
 
 // MARK: - Mini player
 
-/// The frosted mini-player pill: artwork (shared-element with the full
-/// player), title/artist, buffering spinner, play/pause and next.
+/// The frosted mini-player pill — GlassNowPlaying inline: the artwork
+/// (shared-element with the full player's sleeve), titleMedium title and
+/// bodyMedium artist, the buffering spinner while a track resolves, and
+/// play/pause plus next at the end. Tapping the pill expands the player.
 struct MiniPlayerView: View {
     let namespace: Namespace.ID
     @Binding var expanded: Bool
 
     @EnvironmentObject var player: PlayerEngine
+    @EnvironmentObject var settings: AppSettings
 
     var body: some View {
         Button {

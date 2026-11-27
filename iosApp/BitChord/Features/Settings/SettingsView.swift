@@ -57,23 +57,6 @@ struct SettingsView: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("App icon")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.9))
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 14) {
-                        ForEach(AppIconManager.allIcons, id: \.label) { entry in
-                            IconPickerCell(
-                                name: entry.name,
-                                label: entry.label,
-                                isSelected: settings.appIconName == entry.name
-                            ) {
-                                settings.appIconName = entry.name
-                            }
-                        }
-                    }
-                }
-
                 SettingsToggle(title: "Lyric strip", subtitle: "Show the current line above the scrubber", isOn: $settings.showLyricStrip)
                 SettingsToggle(title: "Reduce motion", subtitle: "Fades instead of springs and drifting ambience", isOn: $settings.reduceMotion)
             }
@@ -191,44 +174,5 @@ struct SettingsToggle: View {
         }
         .tint(.white)
         .padding(16)
-    }
-}
-
-struct IconPickerCell: View {
-    let name: String?
-    let label: String
-    let isSelected: Bool
-    let action: () -> Void
-
-    private var iconImage: UIImage? {
-        // Render the actual icon from the bundle's asset catalog.
-        if let name {
-            return UIImage(named: name)
-        }
-        return UIImage(named: "AppIcon")
-    }
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 6) {
-                if let iconImage {
-                    Image(uiImage: iconImage)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 58, height: 58)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(isSelected ? Color.white : Color.clear, lineWidth: 2.5)
-                        )
-                        .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
-                }
-                Text(label)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(isSelected ? .white : Theme.onSurfaceVariant)
-                    .lineLimit(1)
-            }
-        }
-        .buttonStyle(.pressable)
     }
 }

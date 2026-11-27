@@ -1,6 +1,8 @@
 import SwiftUI
 
-/// App-wide settings, persisted through `UserDefaults`.
+/// App-wide settings, persisted through `UserDefaults`. The Android app's
+/// own settings carry far more (sources, scrobbling, backup); this keeps
+/// the handful its iOS sibling actually uses.
 @MainActor
 final class AppSettings: ObservableObject {
 
@@ -10,13 +12,15 @@ final class AppSettings: ObservableObject {
 
     // MARK: Accent color
 
+    /// The original BitChord red leads; the rest are the accents the phone
+    /// app's theme picker offers alongside it.
     static let accentPalette: [(name: String, color: Color)] = [
-        ("BitChord Red", Color(red: 0.98, green: 0.176, blue: 0.282)),
-        ("Neon Violet", Color(red: 0.61, green: 0.36, blue: 0.94)),
-        ("Neon Cyan", Color(red: 0.0, green: 0.83, blue: 1.0)),
-        ("Aurora Green", Color(red: 0.0, green: 0.9, blue: 0.63)),
-        ("Ember", Color(red: 1.0, green: 0.55, blue: 0.0)),
-        ("Silver", Color(red: 0.78, green: 0.8, blue: 0.84)),
+        ("BitChord Red", Color(hex: 0xFA2D48)),
+        ("Violet", Color(hex: 0x9B5CF6)),
+        ("Cyan", Color(hex: 0x00D4FF)),
+        ("Green", Color(hex: 0x00E6A0)),
+        ("Amber", Color(hex: 0xFFB340)),
+        ("Silver", Color(hex: 0xC7CCD5)),
     ]
 
     @Published var accentIndex: Int {
@@ -25,12 +29,6 @@ final class AppSettings: ObservableObject {
 
     var accentColor: Color {
         Self.accentPalette[safe: accentIndex]?.color ?? Self.accentPalette[0].color
-    }
-
-    // MARK: App icon
-
-    @Published var appIconName: String? {
-        didSet { AppIconManager.apply(appIconName) }
     }
 
     // MARK: Playback
@@ -56,7 +54,6 @@ final class AppSettings: ObservableObject {
         self.preferVideo = d.bool(forKey: "settings.preferVideo")
         self.showLyricStrip = d.object(forKey: "settings.showLyricStrip") as? Bool ?? true
         self.reduceMotion = d.bool(forKey: "settings.reduceMotion")
-        self.appIconName = AppIconManager.currentName()
     }
 }
 

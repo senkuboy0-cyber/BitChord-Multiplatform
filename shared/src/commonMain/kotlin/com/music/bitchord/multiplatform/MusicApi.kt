@@ -1,5 +1,6 @@
 package com.music.bitchord.multiplatform
 
+import com.music.bitchord.data.model.MoodGenreSection
 import com.music.bitchord.data.model.SearchFilter
 import com.music.bitchord.data.model.SearchResult
 import com.music.bitchord.data.model.Song
@@ -57,6 +58,10 @@ class MusicApi {
     /** Trending music videos for the Explore screen. */
     suspend fun trending(region: String = "US"): List<Song> =
         runCatching { piped.trending(region) }.getOrNull() ?: emptyList()
+
+    /** Explore's mood and genre buttons, from YouTube Music's own page. */
+    suspend fun moodAndGenres(): List<MoodGenreSection> =
+        runCatching { innerTube.moodAndGenres() }.getOrNull() ?: emptyList()
 
     /** Synced/plain lyrics via LRCLIB, matched by title, artist and duration. */
     suspend fun lyrics(title: String, artist: String, durationMs: Long): LyricsResult? =

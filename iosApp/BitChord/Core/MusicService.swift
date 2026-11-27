@@ -68,7 +68,16 @@ final class MusicService {
     func trending(region: String = "US") async -> [Song] {
         await withCheckedContinuation { [self] cont in
             api.trending(region: region) { songs, _ in
-                cont.resume(returning: songs ?? [])
+                cont.resume(returning: songs)
+            }
+        }
+    }
+
+    /// Explore's mood and genre buttons — MusicApi.moodAndGenres().
+    func moodAndGenres() async -> [MoodGenreSection] {
+        await withCheckedContinuation { [self] cont in
+            api.moodAndGenres { sections, _ in
+                cont.resume(returning: sections)
             }
         }
     }
@@ -113,6 +122,13 @@ final class MusicService {
               let image = UIImage(data: data) else { return nil }
         imageCache.setObject(image, forKey: key)
         return image
+    }
+
+    /// Saves a remote artwork into the photo library — the player's ⋯ menu
+    /// action on Android ("Save artwork" on iOS holds the same place).
+    func saveArtworkToPhotos(url: URL) async {
+        guard let image = await artwork(for: url.absoluteString) else { return }
+        UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
     }
 
     /// Extracts an ambient palette (background wash, two accents, highlight)
