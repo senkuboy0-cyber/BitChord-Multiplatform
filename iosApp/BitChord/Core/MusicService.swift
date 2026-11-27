@@ -1,0 +1,168 @@
+import SwiftUI
+import BitChordShared
+
+enum MusicServiceError: LocalizedError {
+    case noResult
+    case badUrl
+
+    var errorDescription: String? {
+        switch self {
+        case .noResult: return "The backend returned nothing."
+        case .badUrl: return "No playable URL was found for this track."
+        }
+    }
+}
+
+/// Swift-side bridge to the shared Kotlin `MusicApi` (BitChordShared.framework).
+/// Kotlin `suspend` functions surface as completion-handler methods; this layer
+/// wraps them in `async` so the SwiftUI code stays linear.
+@MainActor
+final class MusicService {
+
+    static let shared = MusicService()
+
+    let api = MusicApi()
+
+    // MARK: - Async bridges
+
+    private func withCompletion<T>(_ perform: @escaping (@escaping (T?, Error?) -> Void) -> Void) async throws -> T {
+        try await withCheckedThrowingContinuation { cont in
+            perform { value, error in
+                if let error {
+                    cont.resume(throwing: error)
+                } else if let value {
+                    cont.resume(returning: value)
+                } else {
+                    cont.resume(throwing: MusicServiceError.noResult)
+                }
+            }
+        }
+    }
+
+    func search(_ query: String, filter: SearchFilter) async throws -> SearchPage {
+        try await withCompletion { completion in
+            api.search(query: query, filter: filter, completionHandler: completion)
+        }
+    }
+
+    func searchMore(_ continuation: String) async throws -> SearchPage {
+        try await withCompletion { completion in
+            api.searchMore(continuation: continuation, completionHandler: completion)
+        }
+    }
+
+    func suggestions(_ query: String) async -> [String] {
+        await withCheckedContinuation { cont in
+            api.suggestions(query: query) { result, _ in
+                cont.resume(returning: result?.items as? [String] ?? [])
+            }
+        }
+    }
+
+    func resolveStreams(_ videoId: String) async throws -> StreamSet {
+        try await withCompletion { completion in
+            api.resolveStreams(videoId: videoId, completionHandler: completion)
+        }
+    }
+
+    func trending(region: String = "US") async -> [Song] {
+        await withCheckedContinuation { cont in
+            api.trending(region: region) { songs, _ in
+                cont.resume(returning: songs as? [Song] ?? [])
+            }
+        }
+    }
+
+    func lyrics(title: String, artist: String, durationMs: Int64) async -> LyricsResult? {
+        await withCheckedContinuation { cont in
+            api.lyrics(title: title, artist: artist, durationMs: durationMs) { result, _ in
+                cont.resume(returning: result)
+            }
+        }
+    }
+
+    func makeSong(from track: TrackItem) -> Song {
+        api.simpleSong(
+            videoId: track.videoId,
+            title: track.title,
+            artist: track.artist,
+            thumbnailUrl: track.thumbnailUrl,
+            durationText: track.durationText,
+            isVideo: track.isVideo
+        )
+    }
+
+    func makeLocalSong(_ track: TrackItem, fileURL: URL) -> Song {
+        api.localSong(
+            videoId: track.videoId,
+            title: track.title,
+            artist: track.artist,
+            localUri: fileURL.absoluteString
+        )
+    }
+
+    // MARK: - Artwork loading + palette extraction
+
+    private let imageCache = NSCache<NSString, UIImage>()
+
+    func artwork(for urlString: String?) async -> UIImage? {
+        guard let urlString, let url = URL(string: urlString) else { return nil }
+        let key = urlString as NSString
+        if let cached = imageCache.object(forKey: key) { return cached }
+        guard let (data, _) = try? await URLSession.shared.data(from: url),
+              let image = UIImage(data: data) else { return nil }
+        imageCache.setObject(image, forKey: key)
+        return image
+    }
+
+    /// Extracts an ambient palette (background wash, two accents, highlight)
+    /// from artwork pixels — the iOS analogue of the Android mesh-gradient
+    /// palette extraction.
+    nonisolated static func ambientPalette(from image: UIImage?) -> [Color] {
+        guard let image else { return Theme.defaultAmbient }
+        guard let cg = image.cgImage else { return Theme.defaultAmbient }
+
+        let width = 12
+        let height = 12
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let ctx = CGContext(
+            data: &pixels, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+        ctx?.interpolationQuality = .low
+        ctx?.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        var bestSaturation: (r: Double, g: Double, b: Double) = (0.55, 0.1, 0.2)
+        var bestScore = -1.0
+        var sumR = 0.0, sumG = 0.0, sumB = 0.0
+        let count = width * height
+        for i in 0..<count {
+            let r = Double(pixels[i * 4]) / 255.0
+            let g = Double(pixels[i * 4 + 1]) / 255.0
+            let b = Double(pixels[i * 4 + 2]) / 255.0
+            sumR += r; sumG += g; sumB += b
+            let maxV = max(r, g, b), minV = min(r, g, b)
+            let saturation = maxV == 0 ? 0 : (maxV - minV) / maxV
+            let luminance = 0.299 * r + 0.587 * g + 0.114 * b
+            // Favor saturated, mid-bright pixels — the "album mood".
+            let score = saturation * (1.0 - abs(luminance - 0.55)) * 4.0
+            if score > bestScore {
+                bestScore = score
+                bestSaturation = (r, g, b)
+            }
+        }
+        let avg = (sumR / Double(count), sumG / Double(count), sumB / Double(count))
+
+        func darken(_ c: (Double, Double, Double), _ f: Double) -> Color {
+            Color(red: c.0 * f, green: c.1 * f, blue: c.2 * f)
+        }
+        return [
+            darken(avg, 0.16),            // deep background wash
+            darken(bestSaturation, 0.45), // mid tone
+            Color(bestSaturation),        // accent
+            darken(bestSaturation, 1.4),  // highlight
+        ]
+    }
+}

@@ -1,0 +1,37 @@
+# Gradle
+.gradle/
+build/
+local.properties
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Android
+app/build/
+shared/build/
+sharedUi/build/
+captures/
+*.apk.idsig
+
+# iOS
+iosApp/BitChord.xcodeproj/
+iosApp/build/
+iosApp/xcuserdata/
+iosApp/DerivedData/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Kotlin/Native
+.konan/
+
+# Signing — never commit
+*.jks
+*.keystore
+keystore.properties
+
+# XcodeGen output is generated, not tracked
+iosApp/BitChord.xcodeproj

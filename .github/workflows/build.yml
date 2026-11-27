@@ -1,0 +1,167 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ------------------------------------------------------------------
+  # Android: the full phone app exactly as the original repo ships it.
+  # ------------------------------------------------------------------
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle (cached)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build prod release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleProdRelease --no-daemon --stacktrace
+
+      - name: Collect APK
+        run: |
+          mkdir -p artifacts
+          cp app/build/outputs/apk/prod/release/*.apk artifacts/
+          ls -la artifacts/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BitChord-Android
+          path: artifacts/*.apk
+          if-no-files-found: error
+
+  # ------------------------------------------------------------------
+  # iOS: Kotlin Multiplatform framework -> XcodeGen -> unsigned IPA.
+  # The IPA is unsigned (no Apple developer account in CI); sideload it
+  # with AltStore, Sideloadly or any signing service.
+  # ------------------------------------------------------------------
+  ios:
+    name: iOS IPA (unsigned)
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle (cached)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Kotlin/Native toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-kotlin-2.3.20-v1
+
+      - name: Build BitChordShared XCFramework
+        run: |
+          chmod +x gradlew
+          ./gradlew :shared:assembleBitChordSharedXCFramework --no-daemon --stacktrace
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: iosApp
+        run: xcodegen generate
+
+      - name: Archive (unsigned)
+        working-directory: iosApp
+        run: |
+          xcodebuild archive \
+            -project BitChord.xcodeproj \
+            -scheme BitChord \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/BitChord.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            ALLOW_UNSIGNED_FRAMEWORKS=YES
+
+      - name: Package unsigned IPA
+        working-directory: iosApp
+        run: |
+          mkdir -p build/Payload
+          cp -R "build/BitChord.xcarchive/Products/Applications/BitChord.app" build/Payload/
+          cd build
+          zip -qry BitChord-unsigned.ipa Payload
+          ls -la BitChord-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BitChord-iOS
+          path: iosApp/build/BitChord-unsigned.ipa
+          if-no-files-found: error
+
+  # ------------------------------------------------------------------
+  # Release: attaches both builds to a GitHub Release on every v* tag.
+  # ------------------------------------------------------------------
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android, ios]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: BitChord-Android
+          path: release/BitChord-Android
+
+      - name: Download iOS IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: BitChord-iOS
+          path: release/BitChord-iOS
+
+      - name: Rename release files
+        run: |
+          cd release/BitChord-Android
+          for f in *.apk; do mv "$f" "BitChord-${GITHUB_REF_NAME}-${f}"; done
+          cd ../BitChord-iOS
+          mv BitChord-unsigned.ipa "BitChord-${GITHUB_REF_NAME}-unsigned.ipa"
+          cd ../..
+          find release -type f | sort
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/BitChord-Android/*.apk
+            release/BitChord-iOS/*.ipa
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
